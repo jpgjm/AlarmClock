@@ -1,0 +1,77 @@
+# XcodeGen project definition.
+# CI runs `xcodegen generate` to create AlarmClock.xcodeproj, so no .xcodeproj is committed.
+
+name: AlarmClock
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGN_IDENTITY: ""
+
+targets:
+  AlarmClock:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Source
+    resources:
+      - path: Resources
+        excludes:
+          - Info.plist
+    info:
+      path: Resources/Info.plist
+      properties:
+        # Shown when AlarmKit asks for permission (required on iOS 26+).
+        NSAlarmKitUsageDescription: "Alarm Clock uses alarms to ring at the times you set."
+
+        # Read access to the music library (to import songs as alarm sounds).
+        NSAppleMusicUsageDescription: "Alarm Clock imports songs from your music library to use as alarm sounds."
+
+        # Shows the app's Documents in the Files app (exported logs, music folders).
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+
+        # Background audio and BGAppRefresh (time zone check).
+        UIBackgroundModes:
+          - audio
+          - fetch
+          - processing
+
+        # BGAppRefreshTask identifier. SideStore rewrites it under the installed bundle ID;
+        # TimeZoneWatcher builds the same name from Bundle.main.bundleIdentifier.
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.example.alarmclock.tz-recheck
+
+        CFBundleDisplayName: Alarm Clock
+        CFBundleShortVersionString: "1.2.1"
+        CFBundleVersion: "47"
+        UILaunchScreen:
+          UIColorName: ""
+
+        # iPhone: portrait only. iPad: all four orientations (avoids the validation warning).
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        "UISupportedInterfaceOrientations~ipad":
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.alarmclock
+        PRODUCT_NAME: AlarmClock
+
+        TARGETED_DEVICE_FAMILY: "1,2"  # iPhone + iPad
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        ENABLE_PREVIEWS: YES

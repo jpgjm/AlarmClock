@@ -1,0 +1,37 @@
+# System behavior
+
+Behavior of public APIs that the design relies on but that is not documented by Apple. Each row says how it was confirmed (device observation or the IPSW binaries). Format: the ios-private-api-ledger skill.
+
+## AlarmKit (device observations)
+
+| API | Kind | Image | Evidence | Address | What the binary shows | Wall | Used in | Device result | Build | Recorded |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `AlarmKit reads the custom sound file at each firing` | Behavior | `AlarmKit` | device observation | — | Not read from the binary. Replacing the content of the registered file changes the sound of the next firing without registering again | None (in-process) | Source/Services/SoundLibraryService.swift `refreshPreparedSound` | iPad: replacing prepared-{alarmID}.{ext} between firings changed the sound | — | before 2026-12 (date not kept) |
+| `replaceItemAt during playback does not cut the current alert` | Behavior | `AlarmKit` | device observation | — | Not read from the binary | None (in-process) | Source/Services/SoundLibraryService.swift `refreshPreparedSound` | iPad: no interruption | — | before 2026-12 (date not kept) |
+| `cancel then schedule with the same ID fails` | Behavior | `AlarmKit` | device observation | — | Not read from the binary. cancel(id:) is processed asynchronously; schedule(id:) with the same ID right after it fails with com.apple.AlarmKit.Alarm error 0 | Daemon check: same ID still being cancelled (inferred) | Source/Models/AlarmAppState.swift `addOrUpdate` (new ID per edit), Source/Services/AlarmService.swift `syncSchedule` | iPad: error 0 when the same ID was reused | — | before 2026-12 (date not kept) |
+| `stop(id:) inside the stop intent fails` | Behavior | `AlarmKit` | device observation | — | Not read from the binary. When the stop intent runs, the alert is already stopped; stop(id:) then throws AlarmKitCore.Alarm.AlarmError 0 | Daemon check: alert already stopped (inferred) | Source/App/Intents/StopAndOpenIntent.swift `perform` (does not call stop) | iPad: always failed | — | before 2026-12 (date not kept) |
+| `.fixed(Date) in the past is rejected` | Behavior | `AlarmKit` | device observation | — | Not read from the binary. schedule() with a past `.fixed(Date)` fails with error 0 | Daemon check: date in the past (inferred) | Source/Services/AlarmService.swift `syncSchedule` (skips past one-shot alarms) | iPad: error 0 | — | before 2026-12 (date not kept) |
+
+## Security-scoped bookmarks (IPSW binaries)
+
+| API | Kind | Image | Evidence | Address | What the binary shows | Wall | Used in | Device result | Build | Recorded |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `URL.bookmarkData() embeds a sandbox extension on iOS` | Behavior | `CoreServicesInternal` | symbol: `createBookmarkWithURLAtDepth` | — | Without options it checks file-write-data and issues `sandbox_extension_issue_file` (read-write, tag 0xF080; read-only, tag 0xF081 when not writable). Options 0x20000000 or 0x400 skip it. A failed issue only logs and yields a bookmark without the extension | Sandbox: file read (granted by the embedded extension) | Source/Services/SoundFolderAccess.swift `makeSelection` | — (first device test pending in 1.1.0) | 24B156 | 2026-11-29 |
+| `Resolving a bookmark starts access implicitly` | Behavior | `CoreServicesInternal` | symbol: `createByResolvingBookmarkDataInternal` | — | Consumes tag 0xF080 / 0xF081 and calls `_CFURLStartAccessingSecurityScopedResource` unless option 0x8000 (withoutImplicitStartAccessing) is given. Start / stop are reference counted (SandboxExtensionCache) | Sandbox: file read | Source/Services/SoundFolderAccess.swift `withFolder` (pairs start / stop explicitly) | — (first device test pending in 1.1.0) | 24B156 | 2026-11-29 |
+
+Addresses of the bookmark rows were not kept when they were analyzed; regenerate them with ios_api_refs.py before relying on them.
+
+## Dataless (not downloaded) iCloud Drive files
+
+| API | Kind | Image | Evidence | Address | What the binary shows | Wall | Used in | Device result | Build | Recorded |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `Apps are launched with MaterializeDatalessFiles = true` | Behavior | `RunningBoard` | string: `MaterializeDatalessFiles` | +0x84db9 (string), 0x243bde384 (function) | -[RBLaunchdJobManager _addStandardAppPropertiesToData:] sets the launchd job keys UserName = mobile and MaterializeDatalessFiles = true (xpc_dictionary_set_bool with w2 = 1; the stub 0x2480da320 jumps to _xpc_dictionary_set_bool 0x1805be750). -[RBLaunchdJobManager _addAppPropertiesToData:forIdentity:context:actualIdentity:error:] calls it at 0x243ba08c8 with no branch before it, so every app gets it. That launchd turns the key into the spawn dataless iopolicy (PSA_OPTION_DATALESS_IOPOLICY in xnu) is inferred; the launchd binary was not read | None (in-process) | Source/Services/SoundFolderAccess.swift (header), Source/Services/SoundLibraryService.swift `prepareAlarmSound` | — (not tested on a device) | 24B156 | 2026-12-15 |
+| `Reading a dataless file waits for the download with no time limit` | Behavior | `xnu (kernel)` | source: xnu-12377.1.9 bsd/vfs/vfs_syscalls.c | — | vfs_context_dataless_materialization_is_prevented() returns 0 (materialize) when the process iopolicy has P_VFS_IOPOLICY_MATERIALIZE_DATALESS_FILES and the thread has no NODATALESSFAULTS flag; otherwise EDEADLK (the default when nothing is set). vfs_materialize_item() asks filecoordinationd and nspace_resolver_req_wait() sleeps until the request completes (msleep without a timeout; only a signal ends it with ETIMEDOUT). libcopyfile 24B156 has no dataless handling, so FileManager.copyItem reads normally and triggers the download | None (in-process) | Decision (1.2.0): never read a dataless file while drawing; download only when the folder is picked (Source/Services/SoundFolderAccess.swift) | — (not tested on a device) | 24B156 (xnu source is the public 2025-10 release; the difference from 24B156 is not checked) | 2026-12-15 |
+| `SF_DATALESS in st_flags marks a file whose content is not on the device` | Behavior | `xnu (kernel)` | source: xnu-12377.1.9 bsd/sys/stat.h | — | `#define SF_DATALESS 0x40000000 /* file is dataless object */`, a read-only synthetic flag outside the PRIVATE block. That lstat itself does not download the file is inferred (in the xnu source, downloads start only from vfs_materialize_item, which the file system calls; APFS is closed source) | None (in-process) | Source/Services/SoundFolderAccess.swift `isDataless`, Source/Services/SoundLibraryService.swift `folderSoundFiles` (skips such files while drawing) | — (not tested on a device) | 24B156 (xnu source is the public 2025-10 release) | 2026-12-15 |
+| `iCloud Drive on iOS uses the FPFS (dataless) file provider` | Behavior | `FileProvider`, `CloudDocs` | string: `projectedFPFSMainICloudDriveDomainID`, `brc_errorStuckFPFSMigration` | — | The iCloud Drive domain has an FPFS form and a migration to it. Whether a given device already uses it is inferred. With the older layout, files that are not downloaded are hidden `.name.icloud` placeholders, which the folder scan skips (`.skipsHiddenFiles`) instead of downloading | None (in-process) | Source/Services/SoundLibraryService.swift `folderSoundFiles` | — | 24B156 | 2026-12-15 |
+
+## Pinned firmware
+
+| Device | OS | Build | IPSW |
+|---|---|---|---|
+| `iPad12,1` | iPadOS 27.2.1 | `24B156` | [ipsw](https://updates.cdn-apple.com/2026FallFCS/6eeacb3e-d8d3-4618-a407-33baab59d8a0/iPad_10.2_2021_27.2.1_24B156_Restore.ipsw) |
